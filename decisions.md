@@ -14,6 +14,12 @@ Each tab also has one decision, tracked there:
 
 Review at each sync. The baseline is the period before 2026-11-03.
 
+### Social 9–5 block: tools (2026-11-28)
+The Screen Time limit was on but got ignored with one tap. Opal worked (a hard 9–5 block) until it went paid, and ScreenZen's "pause first" style doesn't hold. What to use instead:
+1. **Foqos** (free, open source). Schedule weekdays 9–5 on Messenger, Instagram and Facebook, unlocked only by tapping an NFC tag or QR code that stays at home. This is the closest free match to Opal plus Brick.
+2. **Free iOS-only backup:** a Shortcuts personal automation, "When Instagram / Messenger is opened → if weekday 9–5 → Go to Home Screen", set to run immediately. Also set a Screen Time passcode you don't know (have someone else type it, or write a random one down and put it away), so "Ignore Limit" stops being one tap.
+3. **If 1 isn't enough:** Jomo's Strict Mode (no edits mid-session) or a Brick (a physical unlock, about $59–99 one-time).
+
 ---
 
 Last checked: **2026-11-03** (result below). Re-check whenever you want, no fixed date.
