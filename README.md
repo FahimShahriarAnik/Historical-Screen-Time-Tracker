@@ -4,7 +4,7 @@ Personal, local-only tracker for three sources: **iPhone** (Screen Time screensh
 
 ## Routine — every 3 weeks
 
-1. **iPhone:** Settings → Screen Time → See All App & Website Activity → screenshot every **Day** and every full **Week** → AirDrop to the Mac → move them into `mobile time tracker/`.
+1. **iPhone:** Settings → Screen Time → See All App & Website Activity → for every **Day** and every full **Week** screenshot the top, **Most Used**, **Pickups** and **Notifications** → AirDrop to the Mac → move them into `mobile time tracker/`.
 2. **Mac:** quit Chrome, then in Terminal:
    ```bash
    cd ~/"Historical Screen Time Tracker" && python3 scripts/sync_all.py
@@ -41,6 +41,10 @@ Personal, local-only tracker for three sources: **iPhone** (Screen Time screensh
 **`iphone_categories.csv`** — `date, rank, category, mins`: the top 3 categories exactly as iOS shows them, including Travel and Other.
 
 **`iphone_hourly.csv`** — `date, hour, metric, value, estimated`. `screen_mins` per hour, **estimated** from the bar heights. A day is kept only if its bars add up to within max(5 min, 3%) of the exact total. Long format, so pickups and notifications can be added later as new `metric` values.
+
+**`iphone_daily.csv`** — `date, pickups, first_pickup, notifications`, exact, from the Pickups / Notifications screens (since 2026-11-02).
+
+**`iphone_apps.csv`** — `date, list, rank, app, value`: the Most Used list (minutes), first app used after pickup (count), and notifications per app (count).
 
 **`mac_usage.csv`** — one row per app per day: `date, app_name, bundle_id, mins, sessions, first_use, last_use`.
 

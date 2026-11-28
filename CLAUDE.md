@@ -22,7 +22,9 @@ screentime/
 ├── data/
 │   ├── screentime.csv        ← iPhone data, one row per day (screenshot import or log.py)
 │   ├── iphone_categories.csv ← iPhone top-3 categories per day, exact (screenshot import)
-│   ├── iphone_hourly.csv     ← iPhone minutes per hour, ESTIMATED from bar heights (screenshot import)
+│   ├── iphone_hourly.csv     ← iPhone per hour, ESTIMATED from bar heights: metric screen_mins | pickups | notifications
+│   ├── iphone_daily.csv      ← iPhone exact daily pickups, first pickup time, notifications (from 2026-11-02)
+│   ├── iphone_apps.csv       ← iPhone per-app lists: list = screen_mins (Most Used) | first_used_after_pickup | notifications
 │   ├── mac_usage.csv         ← Mac data, one row per app per day (auto)
 │   ├── mac_sessions.csv      ← Mac session-level data, one row per session (auto)
 │   ├── chrome_history.csv    ← Chrome domain data, one row per domain per day (auto)
@@ -51,7 +53,8 @@ screentime/
 - Pickup columns use 12-hour AM/PM format: `pick_12am` through `pick_11pm`
 
 ### iPhone screenshot import (`scripts/import_iphone.py`)
-- Reads Day-view screenshots (exact total + top-3 categories + hourly bar chart) and Week views (checksum only)
+- Reads Day-view screenshots (exact total + top-3 categories + hourly bar chart) and Week views (checksum only). Since 2026-11-28 also the scrolled Day screens: **Most Used** (per-app minutes), **Pickups** (total, first pickup, hourly bars, first app after pickup) and **Notifications** (total, hourly bars, per-app counts). Hourly pickups/notifications are kept only if the bars sum to the exact total. OCR'd counts that break the list's descending order are repaired (stray bullet digit) or dropped
+- Nov 19–23 2026 have no Notifications screenshots (iOS showed 0) — kept as a gap, not zeros
 - `screentime.csv` gets total_mins + cat_social/entertainment/productivity when in the top 3; pickups/apps stay blank
 - `iphone_categories.csv` (date, rank, category, mins) keeps every shown category incl. Travel/Other
 - `iphone_hourly.csv` (date, hour, metric, value, estimated) — `screen_mins` measured from bar pixels; accepted only if the day's bars sum within max(5 min, 3%) of the exact total. Long format so pickups/notifications can be added later as new `metric` values

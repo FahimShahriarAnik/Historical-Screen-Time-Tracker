@@ -47,6 +47,8 @@ DEFAULT_DIR = ROOT / "mobile time tracker"
 ST_CSV = DATA / "screentime.csv"
 CAT_CSV = DATA / "iphone_categories.csv"
 HOURLY_CSV = DATA / "iphone_hourly.csv"
+APPS_CSV = DATA / "iphone_apps.csv"
+DAILY_CSV = DATA / "iphone_daily.csv"
 OCR_SRC = ROOT / "scripts" / "ocr_helper.swift"
 OCR_BIN = ROOT / "scripts" / ".bin" / "ocr_helper"
 
@@ -59,6 +61,9 @@ ST_HEADER_FALLBACK = (
 )
 CAT_HEADER = ["date", "rank", "category", "mins"]
 HOURLY_HEADER = ["date", "hour", "metric", "value", "estimated"]
+APPS_CSV_NAME, DAILY_CSV_NAME = "iphone_apps.csv", "iphone_daily.csv"
+APPS_HEADER = ["date", "list", "rank", "app", "value"]   # list: screen_mins | first_used_after_pickup | notifications
+DAILY_HEADER = ["date", "pickups", "first_pickup", "notifications"]
 ST_CAT_COLS = {"Social": "cat_social", "Entertainment": "cat_entertainment",
                "Productivity & Finance": "cat_productivity", "Productivity": "cat_productivity"}
 
@@ -124,7 +129,7 @@ def capture_time(path):
     return datetime.fromtimestamp(path.stat().st_mtime)
 
 
-def measure_bars(path, chart_top_y, chart_bottom_y):
+def measure_bars(path, chart_top_y, chart_bottom_y, top_value=60.0):
     """Minutes per hour from the Day view's hourly bar chart.
     chart_top_y / chart_bottom_y: normalized y range that contains the chart (from OCR anchors).
     Handles 23/25-hour DST days by counting hour slots per 6-hour section."""
@@ -151,7 +156,7 @@ def measure_bars(path, chart_top_y, chart_bottom_y):
         else:
             groups.append([r])
     top, base = groups[0][0], groups[-1][0]
-    ppm = (base - top) / 60.0
+    ppm = (base - top) / top_value
     if ppm < 1:
         raise ValueError("chart scale not found")
     band = is_grid[top - y0 + 3: base - y0 - 2]
@@ -163,6 +168,8 @@ def measure_bars(path, chart_top_y, chart_bottom_y):
         else:
             vx.append([c])
     vx = [sum(v) / len(v) for v in vx]
+    if len(vx) == 4:   # right-hand gridline sits on the crop edge in some shots: infer it from the spacing
+        vx.append(vx[-1] + float(np.median(np.diff(vx))))
     if len(vx) < 5:
         raise ValueError(f"expected 5 vertical gridlines, found {len(vx)}")
     vx = vx[:5] if len(vx) == 5 else [vx[0]] + vx[-4:]
@@ -186,7 +193,7 @@ def measure_bars(path, chart_top_y, chart_bottom_y):
                 y -= 1
                 run += 1
             best = max(best, run)
-        mins[h] += min(best / ppm, 60.0)
+        mins[h] += min(best / ppm, top_value * 1.5)
     return mins, n
 
 
@@ -202,7 +209,9 @@ def crop_total(path, header_y, tmpdir):
 
 # ── parsing ───────────────────────────────────────────────────────────────────
 def parse(path, lines, cap):
-    hdr = next((l for l in lines if 0.15 < l["y"] < 0.40 and (DAY_HDR.match(l["text"]) or l["text"].endswith("Average"))), None)
+    cands = [l for l in lines if 0.15 < l["y"] < 0.40 and (DAY_HDR.match(l["text"]) or l["text"].endswith("Average"))]
+    # the in-page header (lowest), not the sticky copy at the top when the page is scrolled
+    hdr = max(cands, key=lambda l: l["y"]) if cands else None
     if not hdr:
         return {"kind": "skip", "why": "not a Screen Time Day/Week view"}
     t = hdr["text"]
@@ -253,6 +262,89 @@ def parse(path, lines, cap):
     return {"kind": "week", "start": start, "total": total}
 
 
+# ── Most Used / Pickups / Notifications screens ───────────────────────────────
+NUM = re.compile(r"\d+")
+TIME = re.compile(r"(\d{1,2}:\d{2})\s*([AP]M)", re.I)
+
+
+def clean(t):
+    return re.sub(r"^[\s•·\-*'\"]+|[°'\s]+$", "", t or "")
+
+
+def count(t):
+    t = clean(t)
+    if not re.fullmatch(r"\d{1,4}", t):
+        return None
+    if len(t) > 1 and t[0] == "0":        # a bullet often OCRs as a leading 0: "• 8" → "08"
+        t = t[1:]
+    return int(t)
+
+
+def list_rows(lines, y_from, value_of):
+    """App rows below y_from: name (x≈0.19) with its value on the line just below."""
+    names = [l for l in lines if l["y"] > y_from and 0.15 < l["x"] < 0.3 and l["h"] >= 0.013
+             and re.search(r"[A-Za-z]{2}", l["text"]) and dur(clean(l["text"])) is None]
+    out = []
+    for n in sorted(names, key=lambda l: l["y"]):
+        vals = [l for l in lines if n["y"] + 0.005 < l["y"] < n["y"] + 0.045 and l is not n and 0.18 < l["x"] < 0.8]
+        v = next((value_of(l["text"]) for l in sorted(vals, key=lambda l: l["y"]) if value_of(l["text"]) is not None), None)
+        if v is not None:
+            out.append((n["text"].strip(), v))
+    return out
+
+
+def monotone(rows):
+    """Lists are sorted high → low. A count that breaks the order is usually OCR glue
+    ('• 9' → '19', '• 28 >' → '287'): drop its stray first or last digit if that fixes the order, else drop the row."""
+    out = []
+    for app, v in rows:
+        prev = out[-1][1] if out else None
+        if prev is not None and v > prev:
+            t = str(v)
+            fix = next((int(c) for c in (t[1:], t[:-1]) if c and int(c) <= prev), None)
+            if fix is None:
+                continue
+            v = fix
+        out.append((app, v))
+    return out
+
+
+def chart_anchors(lines):
+    """(top_y, bottom_y, top_value) of a Pickups/Notifications hourly chart, from its axis labels."""
+    axis = [l for l in lines if re.fullmatch(r"12\s?AM", l["text"].strip())]
+    if not axis:
+        return None
+    ay = axis[0]["y"]
+    labs = [(l["y"], count(l["text"])) for l in lines if l["x"] > 0.8 and ay - 0.11 < l["y"] < ay and count(l["text"])]
+    if not labs:
+        return None
+    ty, tv = min(labs)
+    return ty - 0.01, ay, float(tv)
+
+
+def parse_extra(lines):
+    """Classify a scrolled Day screen and pull its numbers. Returns (kind, data) or (None, None)."""
+    txt = {l["text"].strip(): l for l in lines}
+    if "Total Pickups" in txt:
+        tp = txt["Total Pickups"]
+        total = next((count(l["text"]) for l in lines if abs(l["x"] - tp["x"]) < 0.05 and tp["y"] < l["y"] < tp["y"] + 0.04), None)
+        fp = txt.get("First Pickup")
+        first = None
+        if fp:
+            m = next((TIME.search(l["text"]) for l in lines if fp["y"] < l["y"] < fp["y"] + 0.04 and TIME.search(l["text"])), None)
+            first = f"{m.group(1)} {m.group(2).upper()}" if m else None
+        hdr = txt.get("First Used After Pickup")
+        apps = monotone(list_rows(lines, hdr["y"] + 0.01, count)) if hdr else []
+        return "pickups", {"total": total, "first": first, "apps": apps, "chart": chart_anchors(lines)}
+    if "Most Used" in txt:
+        return "apps", {"apps": list_rows(lines, txt["Most Used"]["y"] + 0.01, lambda t: dur(clean(t)))}
+    anchors = chart_anchors(lines)
+    big = [l for l in lines if 0.22 < l["y"] < 0.36 and l["x"] < 0.3 and l["h"] > 0.026 and count(l["text"]) is not None]
+    if anchors and big:   # Notifications: big total, hourly chart, per-app counts below the axis
+        return "notifs", {"total": count(big[0]["text"]), "apps": monotone(list_rows(lines, anchors[1] + 0.01, count)), "chart": anchors}
+    return None, None
+
+
 # ── csv helpers ───────────────────────────────────────────────────────────────
 def existing_dates(path):
     if not path.exists():
@@ -295,11 +387,19 @@ def main():
     print(f"{BOLD}Reading {len(files)} screenshots from {folder.name}/{RESET}")
 
     texts = ocr(files)
-    days, weeks, skipped = {}, {}, []
+    days, weeks, skipped, extras = {}, {}, [], {}
     for p in files:
         cap = capture_time(p)
         rec = parse(p, texts.get(str(p), []), cap)
         rec["file"], rec["cap"] = p, cap
+        if rec["kind"] == "day" and None in rec["chart"]:
+            kind, data = parse_extra(texts.get(str(p), []))
+            if kind and not rec["today"]:
+                data["file"], data["cap"] = p, cap
+                prev = extras.setdefault(rec["date"], {}).get(kind)
+                if not prev or cap > prev["cap"]:
+                    extras[rec["date"]][kind] = data
+                continue
         if rec["kind"] == "day":
             if rec["today"]:
                 skipped.append((p.name, f"{rec['date']} is today at capture time (partial day)"))
@@ -310,7 +410,8 @@ def main():
             if not prev or rank(rec) > rank(prev):
                 days[rec["date"]] = rec
         elif rec["kind"] == "week":
-            weeks[rec["start"]] = rec
+            if rec["total"] is not None or rec["start"] not in weeks:   # scrolled week screens have no total
+                weeks[rec["start"]] = rec
         else:
             skipped.append((p.name, rec["why"]))
 
@@ -373,7 +474,11 @@ def main():
         print(f"  {DIM}skipped {name}: {why}{RESET}")
 
     # write (append-only, new dates only)
-    have_st, have_cat, have_hr = existing_dates(ST_CSV), existing_dates(CAT_CSV), existing_dates(HOURLY_CSV)
+    have_st, have_cat = existing_dates(ST_CSV), existing_dates(CAT_CSV)
+    have_hr = set()   # (date, metric) — pickups/notifications can arrive later than screen minutes
+    if HOURLY_CSV.exists():
+        with open(HOURLY_CSV, newline="") as f:
+            have_hr = {(r["date"], r["metric"]) for r in csv.DictReader(f)}
     header = st_header()
     st_rows, cat_rows, hr_rows = [], [], []
     for d in ok_days:
@@ -388,20 +493,64 @@ def main():
             st_rows.append(row)
         if ds not in have_cat:
             cat_rows += [{"date": ds, "rank": i, "category": n, "mins": m} for i, (n, m) in enumerate(r["cats"], 1)]
-        if r["hourly"] and ds not in have_hr:
+        if r["hourly"] and (ds, "screen_mins") not in have_hr:
             hr_rows += [{"date": ds, "hour": h, "metric": "screen_mins", "value": round(v, 1), "estimated": "Y"}
                         for h, v in sorted(r["hourly"].items())]
 
+    # ── Most Used / Pickups / Notifications (scrolled Day screens)
+    have_daily, have_apps = existing_dates(DAILY_CSV), set()
+    if APPS_CSV.exists():
+        with open(APPS_CSV, newline="") as f:
+            have_apps = {(r["date"], r["list"]) for r in csv.DictReader(f)}
+    daily_rows, app_rows = [], []
+    if extras:
+        print(f"\n{BOLD}Pickups · notifications · most used{RESET}  (hourly bars must add up to the exact total)")
+        print(f"{'date':<12}{'pickups':>9}{'bars':>6}{'first':>10}{'notifs':>8}{'bars':>6}{'apps':>6}  top app")
+    for d in sorted(extras):
+        ex, ds = extras[d], d.isoformat()
+        pk, nt, mu = ex.get("pickups"), ex.get("notifs"), ex.get("apps")
+        flags, sums = [], {}
+        for key, metric in (("pickups", "pickups"), ("notifs", "notifications")):
+            e = ex.get(key)
+            if not e or not e.get("chart") or e.get("total") is None:
+                continue
+            try:
+                vals, _ = measure_bars(e["file"], *e["chart"])
+                vals = {h: round(v) for h, v in vals.items()}
+                sums[key] = sum(vals.values())
+                if abs(sums[key] - e["total"]) <= max(2, 0.05 * e["total"]):
+                    if (ds, metric) not in have_hr:
+                        hr_rows += [{"date": ds, "hour": h, "metric": metric, "value": v, "estimated": "Y"} for h, v in sorted(vals.items())]
+                else:
+                    flags.append(f"{metric} bars {sums[key]} ≠ {e['total']}, hourly skipped")
+            except Exception as err:
+                flags.append(f"{metric} bars unreadable ({err})")
+        if ds not in have_daily and (pk or nt):
+            daily_rows.append({"date": ds, "pickups": pk["total"] if pk else "", "first_pickup": (pk or {}).get("first") or "",
+                               "notifications": nt["total"] if nt and nt["total"] is not None else ""})
+        for lst, e in (("screen_mins", mu), ("first_used_after_pickup", pk), ("notifications", nt)):
+            if e and e["apps"] and (ds, lst) not in have_apps:
+                app_rows += [{"date": ds, "list": lst, "rank": i, "app": a, "value": v} for i, (a, v) in enumerate(e["apps"], 1)]
+            if e and any(b[1] > a[1] for a, b in zip(e["apps"], e["apps"][1:])):
+                flags.append(f"{lst} list not in descending order — check {e['file'].name}")
+        top = f"{mu['apps'][0][0]} {mu['apps'][0][1]}m" if mu and mu["apps"] else "-"
+        print(f"{ds:<12}{(pk or {}).get('total') or '-':>9}{sums.get('pickups', '-'):>6}{(pk or {}).get('first') or '-':>10}"
+              f"{(nt or {}).get('total') if nt else '-':>8}{sums.get('notifs', '-'):>6}{len(mu['apps']) if mu else 0:>6}  {top}"
+              + (f"  {YELLOW}{'; '.join(flags)}{RESET}" if flags else ""))
+
     new_days = len(st_rows)
-    print(f"\nNew days: {new_days}  (already in screentime.csv: {len(ok_days) - new_days})")
+    print(f"\nNew days: {new_days}  (already in screentime.csv: {len(ok_days) - new_days}) · "
+          f"new pickup/notification days: {len(daily_rows)} · app rows: {len(app_rows)}")
     if args.dry_run:
         print(f"{DIM}--dry-run: nothing written.{RESET}")
         return
     append(ST_CSV, header, st_rows)
     append(CAT_CSV, CAT_HEADER, cat_rows)
     append(HOURLY_CSV, HOURLY_HEADER, hr_rows)
+    append(DAILY_CSV, DAILY_HEADER, daily_rows)
+    append(APPS_CSV, APPS_HEADER, app_rows)
     print(f"{GREEN}✓ Wrote {len(st_rows)} days → screentime.csv, {len(cat_rows)} rows → iphone_categories.csv, "
-          f"{len(hr_rows)} rows → iphone_hourly.csv{RESET}")
+          f"{len(hr_rows)} rows → iphone_hourly.csv, {len(daily_rows)} → iphone_daily.csv, {len(app_rows)} → iphone_apps.csv{RESET}")
 
 
 if __name__ == "__main__":

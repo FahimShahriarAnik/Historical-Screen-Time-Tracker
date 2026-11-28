@@ -26,3 +26,4 @@ scripts/.bin/
 
 # Analysis outputs contain personal numbers — repo is public, keep them local
 analysis/out/
+data_backups/
