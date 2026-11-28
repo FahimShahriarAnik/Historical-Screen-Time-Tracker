@@ -8,7 +8,7 @@ week + the 3 before it, so a longer gap loses days.
      Day tab: screenshot every day (tap each bar, swipe back to earlier weeks).
      Week tab: screenshot each full week (used only as a checksum).
   2. Put the screenshots in `mobile time tracker/` (top level only — sync_all.py
-     moves imported ones to `mobile time tracker/imported/<date>/`).
+     then files them in `mobile time tracker/archive/<month>/` via archive_screens.py).
   3. python3 scripts/import_iphone.py --dry-run   # preview + checks, writes nothing
      python3 scripts/import_iphone.py             # append new days to data/
 

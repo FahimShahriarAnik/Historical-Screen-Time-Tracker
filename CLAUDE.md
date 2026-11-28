@@ -29,12 +29,13 @@ screentime/
 │   ├── mac_sessions.csv      ← Mac session-level data, one row per session (auto)
 │   ├── chrome_history.csv    ← Chrome domain data, one row per domain per day (auto)
 │   └── device_events.csv     ← exact-time events: Mac app/screen + iPhone messages/calls/alarms/Bluetooth (auto, sync_mac.py)
-├── mobile time tracker/       ← new iPhone screenshots go here; imported ones move to imported/<date>/ (gitignored)
+├── mobile time tracker/       ← new iPhone screenshots go here (top level); imported ones are filed as archive/<YYYY-MM>/<date>_<day|most-used|pickups|notifications>.png and week-<monday>_<…>.png (gitignored)
 ├── dashboard/
 │   └── index.html            ← Overview (default) | Mac | iPhone dashboard
 ├── analysis/README.md         ← how the Overview + its two actions were chosen (methods only; results in gitignored analysis/out/)
 └── scripts/
     ├── sync_all.py           ← the whole routine: iPhone import → Mac → Chrome → dashboard
+    ├── archive_screens.py    ← files imported screenshots under meaningful names
     ├── log.py                ← interactive weekly iPhone logger (manual alternative)
     ├── import_iphone.py      ← iPhone screenshots → data/ (append-only, --dry-run to preview)
     ├── ocr_helper.swift      ← Apple Vision OCR used by import_iphone.py (compiled to scripts/.bin/)
@@ -59,7 +60,7 @@ screentime/
 - `iphone_categories.csv` (date, rank, category, mins) keeps every shown category incl. Travel/Other
 - `iphone_hourly.csv` (date, hour, metric, value, estimated) — `screen_mins` measured from bar pixels; accepted only if the day's bars sum within max(5 min, 3%) of the exact total. Long format so pickups/notifications can be added later as new `metric` values
 - Skips "Today" (partial day) and dates already present; handles 23/25-hour DST days
-- Reads only the top level of `mobile time tracker/` (so `imported/` is ignored); with several shots of one day it keeps the most complete one (has chart + total), then the latest
+- Reads only the top level of `mobile time tracker/` (so `archive/` is ignored; `scripts/archive_screens.py` does the filing); with several shots of one day it keeps the most complete one (has chart + total), then the latest
 - iOS shows only the current week + the 3 before it (Mon–Sun weeks; seen on 2026-11-02: oldest day was Mon Oct 12). Since the run day itself is skipped as "Today", a 4-week gap loses that day → the cadence is every 3 weeks
 
 ### Mac (`data/mac_usage.csv` + `data/mac_sessions.csv`)

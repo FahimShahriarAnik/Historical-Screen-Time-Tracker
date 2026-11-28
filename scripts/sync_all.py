@@ -5,7 +5,7 @@ sync_all.py — the whole routine in one command. Run every 3 weeks:
     cd ~/"Historical Screen Time Tracker" && python3 scripts/sync_all.py
 
 1. iPhone  — previews new screenshots in `mobile time tracker/`, asks before writing,
-             then moves them to `mobile time tracker/imported/<today>/`.
+             then files them in `mobile time tracker/archive/<month>/` with meaningful names.
 2. Mac     — appends finished days from knowledgeC.db (Terminal needs Full Disk Access).
 3. Chrome  — asks you to quit Chrome if it's open, then appends finished days.
 4. Opens the dashboard; Ctrl+C stops the server.
@@ -61,14 +61,7 @@ def iphone():
     if not run("import_iphone.py"):
         print(f"{RED}Import failed — screenshots left in place.{RESET}")
         return
-    dest = SHOTS / "imported" / date.today().isoformat()
-    dest.mkdir(parents=True, exist_ok=True)
-    for p in shots:
-        target = dest / p.name
-        if target.exists():
-            target = dest / f"{p.stem}_{int(time.time())}{p.suffix}"
-        shutil.move(str(p), str(target))
-    print(f"{DIM}Moved {len(shots)} screenshots → {dest.relative_to(ROOT)}/{RESET}")
+    run("archive_screens.py")   # file them as archive/<month>/<date>_<day|most-used|pickups|notifications>.png
 
 
 def mac():

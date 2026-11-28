@@ -276,10 +276,10 @@ const tabTrack = (base, target, cur, curLabel) => `<div class="ov-track"><div><d
 // ════════════════════════════════════════════════════════════════════════════
 // iPhone tab — 3 key numbers · 1 decision (Social limit) · 3 charts
 // ════════════════════════════════════════════════════════════════════════════
-const IP_SOCIAL_LIMIT = 30;
+const IP_SOCIAL_LIMIT = 60;   // ≈ where Social was before November; the 9–5 block is the lever
 async function initIphone() {
   const main = document.getElementById('main-iphone');
-  const [st, cats, hourly] = await Promise.all(['screentime.csv', 'iphone_categories.csv', 'iphone_hourly.csv'].map(ovLoad));
+  const [st, cats, hourly, appsRows, dailyRows] = await Promise.all(['screentime.csv', 'iphone_categories.csv', 'iphone_hourly.csv', 'iphone_apps.csv', 'iphone_daily.csv'].map(ovLoad));
   const days = st.filter(r => r.date && r.total_mins !== '' && !(r.date >= IPHONE_SAMPLE.from && r.date <= IPHONE_SAMPLE.to))
     .map(r => ({ date: r.date, total: +r.total_mins })).sort((x, y) => x.date < y.date ? -1 : 1);
   if (!days.length) {
@@ -295,6 +295,12 @@ async function initIphone() {
   const hourByDate = {};
   hourly.forEach(r => { if (r.metric === 'screen_mins') (hourByDate[r.date] ||= Array(24).fill(0))[+r.hour] = +r.value; });
   const sum = a => a.reduce((x, y) => x + y, 0);
+  const pickHour = {}; hourly.forEach(r => { if (r.metric === 'pickups') (pickHour[r.date] ||= Array(24).fill(0))[+r.hour] = +r.value; });
+  const pkDays = dailyRows.filter(r => r.pickups !== '').map(r => r.date).sort();
+  const pk = Object.fromEntries(dailyRows.map(r => [r.date, +r.pickups]));
+  const pk7 = pkDays.slice(-7), pkNight = ovMean(pk7.filter(d => pickHour[d]).map(d => sum(pickHour[d].slice(0, 6))));
+  const appMins = {}; appsRows.forEach(r => { if (r.list === 'screen_mins') (appMins[r.date] ||= {})[r.app] = +r.value; });
+  const appDates = Object.keys(appMins).sort();
 
   // key numbers
   const last = days[days.length - 1].date, inLast = (d, a, b) => d >= ovAdd(last, a) && d <= ovAdd(last, b);
@@ -309,16 +315,16 @@ async function initIphone() {
     <h2>iPhone · key numbers</h2>
     <div class="ov-facts" style="margin-top:8px">
       <div class="ov-fact"><div class="v">${fmtHM(a7)}</div><div class="l">per day, last 7 days${isFinite(p7) ? ` · ${a7 >= p7 ? '▲' : '▼'} ${fmtHM(Math.abs(a7 - p7))} vs the 7 before` : ''}</div></div>
-      <div class="ov-fact"><div class="v">${fmtHM(dayTime)}</div><div class="l">per day from 6 AM to midnight — over the 2h goal even without the nights</div></div>
+      <div class="ov-fact"><div class="v">${pk7.length ? Math.round(ovMean(pk7.map(d => pk[d]))) : '—'}</div><div class="l">pickups per day, last 7 days${isFinite(pkNight) ? ` · ${Math.round(pkNight)} of them between 12 and 6 AM` : ''}</div></div>
       <div class="ov-fact"><div class="v">${fmtHM(socAvg)}</div><div class="l">Social per day · in your top 3 on ${socDays.length} of ${days.length} days</div></div>
     </div>
   </div>
 
   <div class="card full ov-action">
-    <div class="ov-action-head"><div class="ov-num">→</div><h3>Social apps: a 30-minute daily limit that actually blocks</h3></div>
-    <p class="ov-why">Social averages <b>${fmtHM(socAvg)}</b> a day and stayed under 30 min on ${onT(sBase)} of ${sBase.length} days. The bedtime action won't touch daytime scrolling.</p>
-    <p class="ov-how"><b>How:</b> Settings → Screen Time → App Limits → Add Limit → Social → 30 min, Every Day → turn on <b>Block at End of Limit</b>.</p>
-    ${tabTrack([fmtHM(ovMean(sBase.map(social))), 'baseline, Social per day'], `≤ ${IP_SOCIAL_LIMIT}m`, sCur.length ? `${onT(sCur)} / ${sCur.length}` : '—', sCur.length ? 'days on target since start' : 'since start — fills in at the next sync')}
+    <div class="ov-action-head"><div class="ov-num">→</div><h3>Social apps blocked 9 AM–5 PM, with a block you can't tap past</h3></div>
+    <p class="ov-why">Social averages <b>${fmtHM(socAvg)}</b> a day${sCur.length ? `, ${fmtHM(ovMean(sCur.map(social)))} since Nov 3` : ''}. The Screen Time limit gets ignored with one tap; a hard 9–5 block worked for you before (Opal).</p>
+    <p class="ov-how"><b>How:</b> a blocker with a strict mode or a physical unlock (see the tools list in <code>decisions.md</code>), Messenger + Instagram + Facebook, weekdays 9–5.</p>
+    ${tabTrack([fmtHM(ovMean(sBase.map(social))), 'before Nov 3, Social per day'], `≤ ${IP_SOCIAL_LIMIT}m`, sCur.length ? `${onT(sCur)} / ${sCur.length}` : '—', sCur.length ? 'days on target since Nov 3' : 'since start — fills in at the next sync')}
     <div class="chart-wrap h180"><canvas id="ip-social"></canvas></div>
   </div>
 
@@ -330,10 +336,10 @@ async function initIphone() {
   </div>
 
   <div class="card full">
-    <h2>What the categories can't show</h2>
-    <p class="sub">Screenshots name only each day's top 3 categories. Light gray = minutes that can't be in any category (more than the 9 hidden ones could hold). Tap an hour bar in Screen Time to see those apps.</p>
-    <div class="legend" id="ip-cat-legend"></div>
-    <div class="chart-wrap h300"><canvas id="ip-cats"></canvas></div>
+    <h2>Where the minutes go, app by app</h2>
+    <p class="sub">Minutes per day from the Most Used screenshots (since Nov 2) · top 5 apps · dark = screen time iOS doesn't credit to any app, even though the list goes down to 1-minute apps</p>
+    <div class="legend" id="ip-apps-legend"></div>
+    <div class="chart-wrap h300"><canvas id="ip-apps"></canvas></div>
   </div>
 
   <div class="card full"><details><summary class="dim" style="cursor:pointer">About this data</summary>
@@ -370,20 +376,20 @@ async function initIphone() {
           label: c => c.datasetIndex === 0 ? `7-day avg: ${fmtHM(c.raw)}` : `${c.dataset.label}: ${fmtHM(c.raw)}`,
           footer: it => { const d = allDates[it[0].dataIndex]; return byDate[d] !== undefined ? `Total ${fmtHM(byDate[d])} — ${IP_STATUS_LABEL[threshold(byDate[d])]}` : ''; } } } } } });
 
-  // categories + the "in no category" floor (gray − 9 × the #3 category)
+  // top apps per day (Most Used), top 5 overall + the rest
+  const appTot = {}; appDates.forEach(d => Object.entries(appMins[d]).forEach(([a, m]) => appTot[a] = (appTot[a] || 0) + m));
+  const top5 = Object.keys(appTot).sort((x, y) => appTot[y] - appTot[x]).slice(0, 5);
+  const APP_COLORS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181'];   // reference palette, dark steps
   const seg = { borderColor: '#1a1d2e', borderWidth: 1, borderSkipped: false, maxBarThickness: 22 };
-  const hiddenOf = d => byDate[d] === undefined ? null : Math.max(0, byDate[d] - sum((catByDate[d] || []).map(x => x.mins)));
-  const noCatOf = d => { const h = hiddenOf(d), t = (catByDate[d] || []).find(x => x.rank === 3)?.mins; return h === null || t === undefined ? 0 : Math.max(0, h - 9 * t); };
-  const catSets = IP_CATS.map(c => ({ label: c.key, backgroundColor: c.color, ...seg,
-    data: allDates.map(d => { const v = sum((catByDate[d] || []).filter(x => x.key === c.key).map(x => x.mins)); return v || null; }) }));
-  catSets.push({ label: 'Not shown: other categories or none', backgroundColor: IP_NOT_SHOWN, ...seg, data: allDates.map(d => { const h = hiddenOf(d); return h === null ? null : h - noCatOf(d); }) });
-  catSets.push({ label: 'In no category (at least)', backgroundColor: IP_NO_CAT, ...seg, data: allDates.map(d => noCatOf(d) || null) });
-  document.getElementById('ip-cat-legend').innerHTML = IP_CATS.map(c => ipLegend(c.color, c.key)).join('') +
-    ipLegend(IP_NOT_SHOWN, 'Not shown: other categories or none') + ipLegend(IP_NO_CAT, 'In no category (at least)');
-  new Chart(document.getElementById('ip-cats'), { type: 'bar', data: { labels: allDates.map(dateLabelDow), datasets: catSets },
+  const appSets = top5.map((a, i) => ({ label: a, backgroundColor: APP_COLORS[i], ...seg, data: appDates.map(d => appMins[d][a] || null) }));
+  const listed = d => sum(Object.values(appMins[d]));
+  appSets.push({ label: 'Other listed apps', backgroundColor: OV.CONTEXT, ...seg, data: appDates.map(d => Math.max(0, listed(d) - sum(top5.map(a => appMins[d][a] || 0))) || null) });
+  appSets.push({ label: 'Not in the app list', backgroundColor: IP_NOT_SHOWN, ...seg, data: appDates.map(d => Math.max(0, (byDate[d] ?? 0) - listed(d)) || null) });
+  document.getElementById('ip-apps-legend').innerHTML = appSets.map(x => ipLegend(x.backgroundColor, x.label)).join('');
+  new Chart(document.getElementById('ip-apps'), { type: 'bar', data: { labels: appDates.map(dateLabelDow), datasets: appSets },
     options: { ...BASE, interaction: { mode: 'index', intersect: false },
       scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { stepSize: 60, callback: hoursTick } } },
-      plugins: { ...BASE.plugins, tooltip: { ...TIP, filter: i => i.raw !== null, callbacks: { title: it => dateLabelLong(allDates[it[0].dataIndex]),
+      plugins: { ...BASE.plugins, tooltip: { ...TIP, filter: i => i.raw !== null, callbacks: { title: it => dateLabelLong(appDates[it[0].dataIndex]),
         label: c => `${c.dataset.label}: ${fmtHM(c.raw)}` } } } } });
 }
 
@@ -547,8 +553,10 @@ function workBlocks(macApp) {
 
 async function initOverview() {
   const main = document.getElementById('main-overview');
-  const [st, hourly, events, chrome, cats] = await Promise.all(
-    ['screentime.csv', 'iphone_hourly.csv', 'device_events.csv', 'chrome_history.csv', 'iphone_categories.csv'].map(ovLoad));
+  const [st, hourly, events, chrome, cats, daily] = await Promise.all(
+    ['screentime.csv', 'iphone_hourly.csv', 'device_events.csv', 'chrome_history.csv', 'iphone_categories.csv', 'iphone_daily.csv'].map(ovLoad));
+  const pickN = {}; hourly.forEach(r => { if (r.metric === 'pickups' && +r.hour < OV.NIGHT_END) pickN[r.date] = (pickN[r.date] || 0) + (+r.value); });
+  const pickNightAvg = ovMean(Object.keys(pickN).slice(-21).map(d => pickN[d]));
 
   // ── iPhone: exact daily totals + estimated minutes per hour
   const phoneDay = {};
@@ -581,6 +589,10 @@ async function initOverview() {
   const workN = nightsIn(win).filter(ovWorkMorning), wkndN = nightsIn(win).filter(d => !ovWorkMorning(d));
   const workAvg = ovMean(workN.map(nightPhone)), wkndAvg = ovMean(wkndN.map(nightPhone));
   const totWork = ovMean(win.filter(ovWorkMorning).map(d => phoneDay[d])), totWknd = ovMean(win.filter(d => !ovWorkMorning(d)).map(d => phoneDay[d]));
+  // baseline (before START): the evidence the actions were chosen on — kept fixed so the reasoning doesn't drift
+  const bWorkN = nightsIn(base).filter(ovWorkMorning), bWkndN = nightsIn(base).filter(d => !ovWorkMorning(d));
+  const bWork = ovMean(bWorkN.map(nightPhone)), bWknd = ovMean(bWkndN.map(nightPhone));
+  const bTotW = ovMean(base.filter(ovWorkMorning).map(d => phoneDay[d])), bTotE = ovMean(base.filter(d => !ovWorkMorning(d)).map(d => phoneDay[d]));
 
   // ── Mac minutes per date-hour (exact intervals split at hour boundaries)
   const macHour = {};
@@ -619,6 +631,7 @@ async function initOverview() {
   }
   const nights = nightsIn(win).map(M => ({ M, work: ovWorkMorning(M), d: dark(M) })).filter(n => n.d);
   const darkWork = ovMedian(nights.filter(n => n.work).map(n => n.d.hours)), darkWknd = ovMedian(nights.filter(n => !n.work).map(n => n.d.hours));
+  const bDark = ovMedian(bWorkN.map(dark).filter(Boolean).map(x => x.hours));
 
   // ── messages per phone-minute: after midnight vs daytime
   const msgH = Array(24).fill(0), phH = Array(24).fill(0);
@@ -668,8 +681,8 @@ async function initOverview() {
   <div class="card ov-action">
     <div class="ov-action-head"><div class="ov-num">1</div>
       <h3>Every night: phone out of the bedroom at 12:30 AM</h3></div>
-    <p class="ov-why">Before workdays the phone runs to about 3 AM — <b>${fmtHM(workAvg)}</b> after midnight vs <b>${fmtHM(wkndAvg)}</b> before weekends,
-      with the same daily total (${fmtHM(totWork)} vs ${fmtHM(totWknd)}). It just moves later, and screens go dark for only ~${isFinite(darkWork) ? darkWork.toFixed(1) : '?'} h.</p>
+    <p class="ov-why">Before Nov 3, nights before workdays ran to about 3 AM — <b>${fmtHM(bWork)}</b> after midnight vs <b>${fmtHM(bWknd)}</b> before weekends,
+      with about the same daily total (${fmtHM(bTotW)} vs ${fmtHM(bTotE)}). It just moved later, and screens went dark for only ~${isFinite(bDark) ? bDark.toFixed(1) : '?'} h.${isFinite(pickNightAvg) ? ` You pick the phone up about <b>${Math.round(pickNightAvg)} times</b> a night after midnight.` : ''}</p>
     <p class="ov-how"><b>How:</b> Settings → Screen Time → Downtime → Every Day, 12:30 AM–7:30 AM, Block at Downtime. Charge the phone outside the bedroom; close the Mac lid then too.
       <b>Once:</b> in Screen Time open ${ovDay(heavy)} (your heaviest night) → tap the 1–3 AM bars. iOS lists the apps; most night time is in no category, so that app is the one to block.</p>
     <div class="ov-track">
@@ -724,8 +737,8 @@ async function initOverview() {
     <h2>What the data says</h2>
     <ul class="ov-find">
       <li><strong>The problem is work nights, not weekends</strong>
-        ${fmtHM(workAvg)} of phone after midnight before workdays vs ${fmtHM(wkndAvg)} before weekends. On weekends the same time moves into the day.
-        <em>night-anchored hours · ${workN.length} vs ${wkndN.length} nights</em></li>
+        ${fmtHM(bWork)} of phone after midnight before workdays vs ${fmtHM(bWknd)} before weekends. On weekends the same time moves into the day.
+        <em>night-anchored hours · before Nov 3 · ${bWorkN.length} vs ${bWkndN.length} nights</em></li>
       <li><strong>Late-night phone isn't messaging</strong>
         You send ${isFinite(msgRatio) ? msgRatio.toFixed(0) + '×' : '—'} fewer messages per phone-minute after midnight than in the day: it's scrolling/watching, not keeping in touch with home.
         <em>exact iPhone message times (synced to the Mac) vs phone minutes</em></li>
